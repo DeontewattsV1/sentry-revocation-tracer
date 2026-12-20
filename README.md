@@ -32,7 +32,7 @@ invoke_agent Reporting Agent            (gen_ai.invoke_agent)
 └─ chat gemini-3.5-flash-lite           (gen_ai.chat, token usage)
 ```
 
-Every AI span carries `gen_ai.conversation.id` via `Sentry.setConversationId()`, one conversation per scenario and mode.
+Every agent, model, and tool span carries `gen_ai.conversation.id` via `Sentry.setConversationId()`, one conversation per scenario and mode.
 
 ## Run
 
@@ -43,7 +43,7 @@ npm install
 npm test
 
 # Real Gemini runs. Without SENTRY_DSN, envelopes are written to artifacts/captured-envelopes.jsonl
-set -a; . /home/box/.secrets/gemini.env; set +a
+export GOOGLE_GENERATIVE_AI_API_KEY=...   # your Gemini API key, kept out of the repo
 npm run demo                 # both modes x both scenarios, real Gemini
 npm run demo:offline         # same, with the scripted model (no API calls)
 npm run demo:before
@@ -57,15 +57,16 @@ for tests; its token counts are character-based estimates and it is labeled `pro
 ## Sending real traces to Sentry
 
 1. Create a free Sentry account on the Developer plan, create a Node.js project, and copy its DSN.
-2. Put it in the environment without echoing it, for example in a private file `~/.secrets/sentry.env` containing `SENTRY_DSN=...`, then:
+2. Put it in the environment without echoing it, for example by exporting it in your shell or putting it in an untracked `.env` file, then:
 
 ```bash
-set -a; . /home/box/.secrets/gemini.env; . /home/box/.secrets/sentry.env; set +a
+export GOOGLE_GENERATIVE_AI_API_KEY=...   # your Gemini API key
+export SENTRY_DSN=...                     # your Sentry project DSN
 npm run demo
 ```
 
 The CLI prints `Sentry destination: live Sentry project` when a DSN is present, and prints each run's `trace_id`
-and `conversation_id` so the traces can be found in Sentry (Explore → Traces, the AI Spans view, Dashboards → AI Agents,
+and `conversation_id` so the traces can be found in Sentry (Explore → Traces, the agent spans view, Dashboards → Agents,
 and Conversations).
 
 ## Layout
@@ -79,3 +80,6 @@ and Conversations).
 - `scripts/inspect-capture.mjs` – offline waterfall summary
 - `test/scenarios.test.ts` – automated tests
 - `artifacts/gemini-local-capture/` – envelopes and summary from a real Gemini run captured locally (not sent to Sentry)
+- `screenshots/` – Sentry screenshots of the before/after traces, tool span attributes, Conversations transcripts, and Traces overview
+- `cover-sentry-cyberpunk.jpg` – cover image for the dev.to post
+- `devto-submission.md` – dev.to challenge submission draft

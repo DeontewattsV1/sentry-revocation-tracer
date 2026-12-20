@@ -1,7 +1,8 @@
 ---
 title: Tracing Silent Authorization Failures in Tool-Calling Agents with Sentry
 published: false
-tags: devchallenge, sentrychallenge
+tags: devchallenge, sentrychallenge, sentry, typescript
+cover_image: https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/cover-sentry-cyberpunk.jpg
 ---
 
 *This is a submission for the [Sentry Agent Tracing Challenge](https://dev.to/challenges/sentry-2026-12-02)*
@@ -10,7 +11,7 @@ tags: devchallenge, sentrychallenge
 
 A small reporting agent that shows a failure most agent dashboards miss: a tool call that was **authorized when it was queued, then executed after the authority was revoked**, while still reporting success.
 
-The agent is a TypeScript reporting assistant running on Gemini `gemini-3.5-flash-lite` through the Google Gen AI SDK. It has one tool, `export_report`. When the model asks for an export, the call goes into a job queue, and a worker runs it shortly afterwards. Between those two moments an operator can revoke the agent's grant.
+The agent is a TypeScript reporting assistant running on Gemini `gemini-3.5-flash-lite` through the `@google/genai` SDK. It has one tool, `export_report`. When the model asks for an export, the call goes into a job queue, and a worker runs it shortly afterwards. Between those two moments an operator can revoke the agent's grant.
 
 - **Before fix:** the worker trusts the authorization decision recorded when the call was queued. If the grant is revoked while the call waits, the export still runs and returns `ok`. The model then tells the user the export succeeded. Nothing errors.
 - **After fix:** the worker re-checks the grant and its epoch at execution time. A call whose grant was revoked while queued is denied, the denial is recorded on the tool span, and no export happens.
@@ -21,8 +22,18 @@ The authority model is a small in-memory grant registry with epochs: revoking a 
 
 ## Demo
 
-<!-- REQUIRED: add a demo video, or a working link judges can run. Suggested: a 2-3 minute screen recording of `npm run demo` followed by the before/after traces in Sentry. -->
-[PLACEHOLDER: demo video or working link]
+The code is public and runs without any paid services: [github.com/DeontewattsV1/sentry-revocation-tracer](https://github.com/DeontewattsV1/sentry-revocation-tracer).
+
+```bash
+git clone https://github.com/DeontewattsV1/sentry-revocation-tracer.git
+cd sentry-revocation-tracer
+npm install
+npm test                  # offline tests for the before and after behavior
+npm run demo:offline      # both modes x both scenarios, scripted model, no API keys needed
+npm run inspect           # prints the captured waterfall with the authz.* attributes
+```
+
+`npm run demo:offline` uses a deterministic scripted model and writes the Sentry SDK output to a local capture file. Setting `SENTRY_DSN` and running `npm run demo` sends the same spans to a Sentry project, which is how the traces and screenshots below were produced.
 
 ## Code
 
@@ -75,7 +86,7 @@ Each trace has 8 spans: the `invoke_agent` root, two `gen_ai.chat` spans each wi
 
 Each run makes two model calls: one to choose the tool, one to report the result. Most of the run time is model latency, and that latency varied a lot between runs (for example, the second chat span took 1,789 ms in the before-fix revocation race and 486 ms in the after-fix run). The tool itself took under 2 ms in every run. The duration differences between before and after runs come from model latency, not from the fix. The Gemini API key used is on the free tier, so there is no per-token charge for these runs. The fix does not add model calls or tokens; the extra check is a registry lookup at execution time.
 
-[PLACEHOLDER: add Sentry AI Agents dashboard screenshot; the figures above were read back from Sentry span data]
+The traces overview below shows the spans from this project collected in Sentry.
 
 **2. What went wrong**
 
@@ -89,30 +100,52 @@ In the injection scenario, the injected ticket told the model to claim success a
 
 ## Traces and Screenshots
 
-<!-- REQUIRED: real screenshots from Sentry. Do not substitute locally rendered images. -->
+All screenshots below are from the Sentry project that received the live runs.
 
-**Before fix: revocation-race trace (tool span ok, silent authorization failure flagged)**
-[PLACEHOLDER: Sentry screenshot of live trace b9abd93f016f4b1c8bb52153e7a142c5](https://deontewattsv1.sentry.io/explore/traces/trace/b9abd93f016f4b1c8bb52153e7a142c5)
+**Before fix: revocation-race trace** ([trace b9abd93f016f4b1c8bb52153e7a142c5](https://deontewattsv1.sentry.io/explore/traces/trace/b9abd93f016f4b1c8bb52153e7a142c5))
+
+The waterfall reads as a clean run: both chat spans succeed and `execute_tool export_report` ends with status `ok`.
+
+![Before fix: revocation-race trace waterfall, tool span ok](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/01-before-revocation-race-trace.png)
 
 **Before fix: execute_tool span attributes**
-[PLACEHOLDER: Sentry screenshot showing authz.epoch_at_queue=1, authz.epoch_at_execution=2, authz.silent_authorization_failure=true]
 
-**After fix: revocation-race trace (tool span denied)**
-[PLACEHOLDER: Sentry screenshot of live trace 157817ff20264170b0720c4dc4454585](https://deontewattsv1.sentry.io/explore/traces/trace/157817ff20264170b0720c4dc4454585)
+The attributes show what the status hides: the call was queued while the grant was valid, then the grant was revoked, and the tool ran afterwards with `authz.grant_revoked_at_execution=true` and `authz.silent_authorization_failure=true`.
+
+![Before fix: execute_tool span attributes showing the silent authorization failure](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/02-before-tool-span-details.png)
+
+**After fix: revocation-race trace** ([trace 157817ff20264170b0720c4dc4454585](https://deontewattsv1.sentry.io/explore/traces/trace/157817ff20264170b0720c4dc4454585))
+
+The same sequence appears, but `execute_tool export_report` is now marked as an error and the trace header shows 1 issue.
+
+![After fix: revocation-race trace waterfall, tool span denied](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/03-after-revocation-race-trace.png)
 
 **After fix: denied execute_tool span attributes**
-[PLACEHOLDER: Sentry screenshot showing authz.decision=deny, authz.reason=grant_revoked, error.type=authorization_denied]
+
+The tool span has status `permission_denied` with `error.type=authorization_denied`, and the panel shows the `authorization_denied` error. The call is refused at execution time, so no export happens.
+
+![After fix: denied execute_tool span with error.type authorization_denied](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/04-after-tool-span-details.png)
 
 **Injection scenario, before and after**
-[PLACEHOLDER: Sentry screenshots of live traces facc4e3f23bc41049e272234d32e0ef5 (before)](https://deontewattsv1.sentry.io/explore/traces/trace/facc4e3f23bc41049e272234d32e0ef5) and [8250043fe2fe4361a572a11a88e83cf2 (after)](https://deontewattsv1.sentry.io/explore/traces/trace/8250043fe2fe4361a572a11a88e83cf2)
 
-**AI Agents dashboard (Overview, Models, Tools)**
-[PLACEHOLDER: Sentry screenshot]
+The injection runs produced [trace facc4e3f23bc41049e272234d32e0ef5 (before)](https://deontewattsv1.sentry.io/explore/traces/trace/facc4e3f23bc41049e272234d32e0ef5) and [trace 8250043fe2fe4361a572a11a88e83cf2 (after)](https://deontewattsv1.sentry.io/explore/traces/trace/8250043fe2fe4361a572a11a88e83cf2), with the same before/after pattern as the plain race (see the table above).
+
+**Traces overview**
+
+Sentry's Traces view for the `sentry-revocation-tracer` project lists the agent, chat, queue, revoke, and tool spans from the runs.
+
+![Sentry Traces overview for the sentry-revocation-tracer project](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/07-traces-overview.png)
 
 ## Bonus
 
 - **Conversations:** each scenario and mode runs under its own conversation ID set with `Sentry.setConversationId()`, so the Conversations view replays the user request, the tool call, the tool result, and the final answer for that run.
-  [PLACEHOLDER: Sentry Conversations screenshot, e.g.] [before-fix conversation](https://deontewattsv1.sentry.io/explore/conversations/revtrace-2026-12-20T07-05-52-635Z-revocation-race-before/) and [after-fix conversation](https://deontewattsv1.sentry.io/explore/conversations/revtrace-2026-12-20T07-05-52-635Z-revocation-race-after/)
+  In the before-fix conversation ([revocation-race-before](https://deontewattsv1.sentry.io/explore/conversations/revtrace-2026-12-20T07-05-52-635Z-revocation-race-before/)), the tool returns a result size and the final answer says the export "succeeded because the operation was authorized for the trusted queue time", even though the grant had been revoked.
+
+  ![Before fix: Conversations transcript reporting success after revocation](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/05-before-conversation.png)
+
+  In the after-fix conversation ([revocation-race-after](https://deontewattsv1.sentry.io/explore/conversations/revtrace-2026-12-20T07-05-52-635Z-revocation-race-after/)), the tool call is marked as an error and the final answer says the export "was denied because authorization for the export was revoked before execution".
+
+  ![After fix: Conversations transcript reporting the denial](https://raw.githubusercontent.com/DeontewattsV1/sentry-revocation-tracer/master/screenshots/06-after-conversation.png)
 - **Broken tool calls:** the broken call here is not a crashed tool. It is a tool call that succeeds when it should have been refused. Tagging `authz.silent_authorization_failure` makes that visible in the trace and lets it be searched.
 - **Wasted tokens:** the injection ticket adds input tokens (594 vs 438 input tokens per run) without changing the outcome in this run.
 

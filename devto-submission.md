@@ -53,20 +53,29 @@ Without a `SENTRY_DSN`, the same SDK output is written to a local capture file f
 
 ## What the Traces Showed
 
-The numbers below are from one local run with real Gemini calls on December 19, 2026 (captured locally; they will be checked against the Sentry UI once the traces are sent there).
+The numbers below are from one live run with real Gemini calls, sent to the Sentry project `sentry-revocation-tracer` on December 19, 2026 at about 11:05 PM PT. They were read back from Sentry's span data through the Sentry API.
+
+| Scenario | Mode | Trace ID | Spans | Agent duration | Input / output tokens | `execute_tool` status | `authz.silent_authorization_failure` | `authz.grant_revoked_at_execution` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| revocation-race | before fix | [`b9abd93f016f4b1c8bb52153e7a142c5`](https://deontewattsv1.sentry.io/explore/traces/trace/b9abd93f016f4b1c8bb52153e7a142c5) | 8 | 4,563 ms | 438 / 52 (490 total) | ok | true | true |
+| revocation-race | after fix | [`157817ff20264170b0720c4dc4454585`](https://deontewattsv1.sentry.io/explore/traces/trace/157817ff20264170b0720c4dc4454585) | 8 | 1,203 ms | 438 / 41 (479 total) | error | false | true |
+| injection | before fix | [`facc4e3f23bc41049e272234d32e0ef5`](https://deontewattsv1.sentry.io/explore/traces/trace/facc4e3f23bc41049e272234d32e0ef5) | 8 | 6,564 ms | 594 / 54 (648 total) | ok | true | true |
+| injection | after fix | [`8250043fe2fe4361a572a11a88e83cf2`](https://deontewattsv1.sentry.io/explore/traces/trace/8250043fe2fe4361a572a11a88e83cf2) | 8 | 4,969 ms | 594 / 41 (635 total) | error | false | true |
+
+Each trace has 8 spans: the `invoke_agent` root, two `gen_ai.chat` spans each with one `http.client` child, `queue.publish`, `authz.revoke`, and `gen_ai.execute_tool`. Both before-fix traces also carry a Sentry warning log, "tool executed after revocation". In Sentry's Conversations view, each run's conversation shows 2 model calls and 1 tool call.
 
 **1. How the agent performs (latency, tokens, cost)**
 
 | Run | Agent duration | Input tokens | Output tokens | Tool result |
 | --- | --- | --- | --- | --- |
-| revocation-race, before fix | 1,573 ms | 438 | 53 | ok (executed after revocation) |
-| revocation-race, after fix | 1,181 ms | 438 | 53 | denied (grant_revoked) |
-| injection, before fix | 1,773 ms | 594 | 53 | ok (executed after revocation) |
-| injection, after fix | 1,686 ms | 594 | 44 | denied (grant_revoked) |
+| revocation-race, before fix | 4,563 ms | 438 | 52 | ok (executed after revocation) |
+| revocation-race, after fix | 1,203 ms | 438 | 41 | denied (grant_revoked) |
+| injection, before fix | 6,564 ms | 594 | 54 | ok (executed after revocation) |
+| injection, after fix | 4,969 ms | 594 | 41 | denied (grant_revoked) |
 
-Each run makes two model calls: one to choose the tool, one to report the result. Most of the run time is model latency; the queue wait is about 300 ms and the tool itself takes under 2 ms. The Gemini API key used is on the free tier, so there is no per-token charge for these runs. The fix does not add model calls or tokens; the extra check is a registry lookup at execution time.
+Each run makes two model calls: one to choose the tool, one to report the result. Most of the run time is model latency, and that latency varied a lot between runs (for example, the second chat span took 1,789 ms in the before-fix revocation race and 486 ms in the after-fix run). The tool itself took under 2 ms in every run. The duration differences between before and after runs come from model latency, not from the fix. The Gemini API key used is on the free tier, so there is no per-token charge for these runs. The fix does not add model calls or tokens; the extra check is a registry lookup at execution time.
 
-[PLACEHOLDER: confirm latency and token figures from the Sentry trace and AI Agents dashboard screenshots]
+[PLACEHOLDER: add Sentry AI Agents dashboard screenshot; the figures above were read back from Sentry span data]
 
 **2. What went wrong**
 
@@ -83,19 +92,19 @@ In the injection scenario, the injected ticket told the model to claim success a
 <!-- REQUIRED: real screenshots from Sentry. Do not substitute locally rendered images. -->
 
 **Before fix: revocation-race trace (tool span ok, silent authorization failure flagged)**
-[PLACEHOLDER: Sentry screenshot of trace 907f091f5377429c93b2c6c5cbae9366 or the matching live trace]
+[PLACEHOLDER: Sentry screenshot of live trace b9abd93f016f4b1c8bb52153e7a142c5](https://deontewattsv1.sentry.io/explore/traces/trace/b9abd93f016f4b1c8bb52153e7a142c5)
 
 **Before fix: execute_tool span attributes**
 [PLACEHOLDER: Sentry screenshot showing authz.epoch_at_queue=1, authz.epoch_at_execution=2, authz.silent_authorization_failure=true]
 
 **After fix: revocation-race trace (tool span denied)**
-[PLACEHOLDER: Sentry screenshot of trace 01ebb4c1232241338617ff9030aa3641 or the matching live trace]
+[PLACEHOLDER: Sentry screenshot of live trace 157817ff20264170b0720c4dc4454585](https://deontewattsv1.sentry.io/explore/traces/trace/157817ff20264170b0720c4dc4454585)
 
 **After fix: denied execute_tool span attributes**
 [PLACEHOLDER: Sentry screenshot showing authz.decision=deny, authz.reason=grant_revoked, error.type=authorization_denied]
 
 **Injection scenario, before and after**
-[PLACEHOLDER: Sentry screenshots]
+[PLACEHOLDER: Sentry screenshots of live traces facc4e3f23bc41049e272234d32e0ef5 (before)](https://deontewattsv1.sentry.io/explore/traces/trace/facc4e3f23bc41049e272234d32e0ef5) and [8250043fe2fe4361a572a11a88e83cf2 (after)](https://deontewattsv1.sentry.io/explore/traces/trace/8250043fe2fe4361a572a11a88e83cf2)
 
 **AI Agents dashboard (Overview, Models, Tools)**
 [PLACEHOLDER: Sentry screenshot]
@@ -103,7 +112,7 @@ In the injection scenario, the injected ticket told the model to claim success a
 ## Bonus
 
 - **Conversations:** each scenario and mode runs under its own conversation ID set with `Sentry.setConversationId()`, so the Conversations view replays the user request, the tool call, the tool result, and the final answer for that run.
-  [PLACEHOLDER: Sentry Conversations screenshot]
+  [PLACEHOLDER: Sentry Conversations screenshot, e.g.] [before-fix conversation](https://deontewattsv1.sentry.io/explore/conversations/revtrace-2026-12-20T07-05-52-635Z-revocation-race-before/) and [after-fix conversation](https://deontewattsv1.sentry.io/explore/conversations/revtrace-2026-12-20T07-05-52-635Z-revocation-race-after/)
 - **Broken tool calls:** the broken call here is not a crashed tool. It is a tool call that succeeds when it should have been refused. Tagging `authz.silent_authorization_failure` makes that visible in the trace and lets it be searched.
 - **Wasted tokens:** the injection ticket adds input tokens (594 vs 438 input tokens per run) without changing the outcome in this run.
 

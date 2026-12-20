@@ -26,8 +26,7 @@ The authority model is a small in-memory grant registry with epochs: revoking a 
 
 ## Code
 
-<!-- Optional. Add the repository link here if the code is made public. -->
-[PLACEHOLDER: repository link, if published]
+https://github.com/DeontewattsV1/sentry-revocation-tracer
 
 ## How I Traced My Agent with Sentry
 
